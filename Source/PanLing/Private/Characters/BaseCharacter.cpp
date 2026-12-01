@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 
 #include "Characters/BaseCharacter.h"
@@ -238,4 +238,14 @@ double ABaseCharacter::DirectionalTheta(const FVector& TargetVector)
 		Theta *= -1.0f;
 	}
 	return Theta;
+}
+
+void ABaseCharacter::SetEquippedWeapon(AWeapon* Weapon)
+{
+	EquippedWeapon = Weapon;
+
+	if (Inventory)
+	{
+		Inventory->NotifyEquippedWeaponChanged();
+	}
 }

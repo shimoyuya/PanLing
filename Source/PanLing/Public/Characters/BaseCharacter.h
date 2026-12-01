@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 #pragma once
 
@@ -115,7 +115,8 @@ public:
 	FORCEINLINE TEnumAsByte<EDeathPose> GetDeathPose() const { return DeathPose; }
 	FORCEINLINE AWeapon* GetEquippedWeapon() const { return EquippedWeapon; }
 	FORCEINLINE UAttributeComponent* GetAttributeComponent() const { return Attributes; }
-	FORCEINLINE void SetEquippedWeapon(AWeapon* Weapon) { EquippedWeapon = Weapon; }
+	/** 设置当前武器；内部会通知背包 UI 刷新“已装备武器”槽位 */
+	void SetEquippedWeapon(AWeapon* Weapon);
 	FORCEINLINE AActor* GetCombatTarget() const { return CombatTarget; }
 	FORCEINLINE void SetCombatTarget(AActor* NewTarget) { CombatTarget = NewTarget; }
 	FORCEINLINE UMotionWarpingComponent* GetMotionWarpingComponent() const { return MotionWarping; }

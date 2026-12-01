@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 
 #include "HUD/DialogueWidget.h"
@@ -20,20 +20,31 @@ void UDialogueWidget::UpdateDialogueText(const FText& SpeakerName, const FText& 
     }
 }
 
-void UDialogueWidget::StartDialogue(ABaseNPC* NPC)
+bool UDialogueWidget::StartDialogue(ABaseNPC* NPC)
 {
-    if (!NPC) return;
+    if (!NPC) return false;
 
     CurrentNPC = NPC;
     CurrentDataTable = NPC->GetDialogueDataTable();
     CurrentDialogueID = NPC->GetStartDialogueID();
     PendingNewStartID = NAME_None;
 
-    if (CurrentDataTable && !CurrentDialogueID.IsNone())
+    if (!CurrentDataTable || CurrentDialogueID.IsNone())
     {
-        ContinueDialogue();
-        SetVisibility(ESlateVisibility::Visible);
+        // 没有可用的对话数据：保持隐藏并清理状态，避免显示一个空对话框
+        EndDialogue();
+        return false;
     }
+
+    // 先取第一行文本，成功后再显示，避免出现空对话框
+    if (!ContinueDialogue())
+    {
+        EndDialogue();
+        return false;
+    }
+
+    SetVisibility(ESlateVisibility::Visible);
+    return true;
 }
 
 bool UDialogueWidget::ContinueDialogue()
@@ -48,16 +59,14 @@ bool UDialogueWidget::ContinueDialogue()
         CurrentDialogueID = Data->NextRowName;
         return true;
     }
-    else
-    {
-        EndDialogue();
-        return false;
-    }
+
+    // 没有下一行时只返回 false，由角色的 EndDialogue 统一收尾（停蒙太奇、隐藏界面、恢复输入）
+    return false;
 }
 
 void UDialogueWidget::EndDialogue()
 {
-    if (CurrentNPC && !PendingNewStartID.IsNone())
+    if (IsValid(CurrentNPC) && !PendingNewStartID.IsNone())
     {
         CurrentNPC->SetStartDialogueID(PendingNewStartID);
     }
@@ -83,10 +92,29 @@ FReply UDialogueWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, con
 {
     if(InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
     {
-        if (PlayerCharacter && PlayerCharacter->IsDialogueActive())
+        // 控件可能先于 Pawn 创建，这里补一次懒取
+        if (!PlayerCharacter)
         {
-            PlayerCharacter->AdvanceDialogue();
-            return FReply::Handled();
+            if (APlayerController* PC = GetOwningPlayer())
+            {
+                PlayerCharacter = Cast<APanLingCharacter>(PC->GetPawn());
+            }
+        }
+
+        if (PlayerCharacter)
+        {
+            if (PlayerCharacter->IsDialogueActive())
+            {
+                PlayerCharacter->AdvanceDialogue();
+                return FReply::Handled();
+            }
+
+            // 角色已不在对话状态但界面仍可见：自行关闭，避免留下点不掉的对话框
+            if (GetVisibility() == ESlateVisibility::Visible)
+            {
+                EndDialogue();
+                return FReply::Handled();
+            }
         }
     }
     return Super::NativeOnMouseButtonDown(InGeometry, InMouseEvent);

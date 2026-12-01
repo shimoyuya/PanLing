@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 
 #include "Components/InventoryComponent.h"
@@ -103,4 +103,9 @@ int32 UInventoryComponent::FindEmptySlot()
         if (InventorySlots[i].IsEmpty()) return i;
     }
     return -1;
+}
+
+void UInventoryComponent::NotifyEquippedWeaponChanged()
+{
+    OnEquippedWeaponChanged.Broadcast();
 }

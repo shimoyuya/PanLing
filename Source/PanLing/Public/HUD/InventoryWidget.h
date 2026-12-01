@@ -11,9 +11,7 @@ class UUniformGridPanel;
 class UInventorySlotWidget;
 class UInventoryComponent;
 class UContextMenu;
-/**
- * 
- */
+
 UCLASS()
 class PANLING_API UInventoryWidget : public UUserWidget
 {
@@ -25,6 +23,10 @@ public:
 
     UFUNCTION()
     void RefreshInventoryUI(UInventoryComponent* InventoryComp);
+
+    /** 刷新“已装备武器”独立槽位（由背包组件的 OnEquippedWeaponChanged 驱动） */
+    UFUNCTION()
+    void RefreshEquippedWeaponUI();
 
     void ShowContextMenuForSlot(int32 SlotIndex, FVector2D ScreenPosition, EItemType SlotType);
     void EquipItem(int32 SlotIndex);
@@ -42,6 +44,10 @@ private:
 
     UPROPERTY(meta = (BindWidget))
     UUniformGridPanel* InventorySlots;
+
+    /** 已装备武器槽位：WBP_Inventory 中放置名为 EquippedWeaponSlot 的 WBP_InventorySlot，位置与大小全由蓝图决定 */
+    UPROPERTY(meta = (BindWidget))
+    UInventorySlotWidget* EquippedWeaponSlot;
 
     UPROPERTY(EditAnywhere, Category = "Inventory")
     TSubclassOf<UInventorySlotWidget> SlotWidgetClass;

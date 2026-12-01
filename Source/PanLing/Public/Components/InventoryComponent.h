@@ -8,6 +8,7 @@
 #include "InventoryComponent.generated.h"
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnInventoryUpdate, UInventoryComponent*, InventoryComp);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnEquippedWeaponChanged);
 
 class AItem;
 class UDataTable;
@@ -22,6 +23,13 @@ public:
 
 	UPROPERTY()
 	FOnInventoryUpdate OnInventoryUpdate;
+
+	/** 角色装备/卸下/替换武器时广播，供 UI 刷新“已装备武器”槽位 */
+	UPROPERTY(BlueprintAssignable, Category = "Item")
+	FOnEquippedWeaponChanged OnEquippedWeaponChanged;
+
+	/** 由角色在武器变化时调用 */
+	void NotifyEquippedWeaponChanged();
 
 protected:
 	virtual void BeginPlay() override;

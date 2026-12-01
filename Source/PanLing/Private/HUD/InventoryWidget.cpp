@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 
 #include "HUD/InventoryWidget.h"
@@ -16,11 +16,11 @@ void UInventoryWidget::InitializeInventorySlots()
 {
     if (!InventorySlots || !SlotWidgetClass) return;
 
-    InventorySlots->ClearChildren();
-    CachedSlotWidgets.Empty();
-
     PC = GetOwningPlayer();
     if (!PC) return;
+
+    InventorySlots->ClearChildren();
+    CachedSlotWidgets.Empty();
 
     for (int32 Row = 0; Row < RowCount; ++Row)
     {
@@ -44,6 +44,48 @@ void UInventoryWidget::InitializeInventorySlots()
             }
         }
     }
+}
+
+void UInventoryWidget::RefreshEquippedWeaponUI()
+{
+    if (!EquippedWeaponSlot)
+    {
+        return;
+    }
+
+    // 控件可能先于 Pawn 被创建，这里补一次懒取
+    if (!CachedCharacter)
+    {
+        if (APlayerController* OwningPC = GetOwningPlayer())
+        {
+            CachedCharacter = Cast<APanLingCharacter>(OwningPC->GetPawn());
+            if (CachedCharacter && !CachedInventoryComp)
+            {
+                CachedInventoryComp = CachedCharacter->FindComponentByClass<UInventoryComponent>();
+            }
+        }
+    }
+
+    AWeapon* EquippedWeapon = CachedCharacter ? CachedCharacter->GetEquippedWeapon() : nullptr;
+
+    FInventorySlot SlotInfo;
+    const FItemData* ItemData = nullptr;
+
+    if (EquippedWeapon && !EquippedWeapon->GetItemID().IsNone())
+    {
+        SlotInfo.ItemID = EquippedWeapon->GetItemID();
+        SlotInfo.Quantity = 1;
+
+        if (CachedInventoryComp)
+        {
+            if (UDataTable* DataTable = CachedInventoryComp->GetItemDataTable())
+            {
+                ItemData = DataTable->FindRow<FItemData>(SlotInfo.ItemID, TEXT("EquippedWeaponUI"));
+            }
+        }
+    }
+
+    EquippedWeaponSlot->UpdateSlot(SlotInfo, ItemData);
 }
 
 void UInventoryWidget::RefreshInventoryUI(UInventoryComponent* InventoryComp)

@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 
 #include "Components/CombatComponent.h"
@@ -112,7 +112,12 @@ void UCombatComponent::AttackEnd()
 		return;
 	}
 
-	OwnerCharacter->SetActionState(EActionState::EAS_Unoccupied);
+	// 只在攻击状态收招，避免攻击蒙太奇的迟到通知覆盖对话/死亡等状态
+	if (OwnerCharacter->GetActionState() == EActionState::EAS_Attacking)
+	{
+		OwnerCharacter->SetActionState(EActionState::EAS_Unoccupied);
+	}
+
 	ComboSection = 0;
 }
 
@@ -135,7 +140,8 @@ void UCombatComponent::Dodge()
 
 void UCombatComponent::DodgeEnd()
 {
-	if (OwnerCharacter)
+	// 只在闪避状态收招，避免闪避蒙太奇的迟到通知覆盖对话/死亡等状态
+	if (OwnerCharacter && OwnerCharacter->GetActionState() == EActionState::EAS_Dodge)
 	{
 		OwnerCharacter->SetActionState(EActionState::EAS_Unoccupied);
 	}

@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 #pragma once
 
@@ -38,6 +38,7 @@ public:
 	virtual void GetHit_Implementation(const FVector& ImpactPoint, AActor* Hitter) override;
 	virtual void SetOverlappingItem(AItem* Item) override;
 	virtual void Interact(ABaseNPC* NPC) override;
+	virtual void InteractEnd(ABaseNPC* NPC) override;
 	void EquipWeapon(AWeapon* Weapon);
 	void AdvanceDialogue();
 

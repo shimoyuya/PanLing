@@ -117,18 +117,32 @@ void APanLingCharacter::FKeyPressed()
 		return;
 	}
 
-	if (OverlappingNPC)
+	if (IsValid(OverlappingNPC))
 	{
-		StartDialogue();
-		OverlappingNPC->PlayDialoguekMontage();
+		// 只有在空闲状态才能开始对话，避免攻击/闪避的动画通知把对话状态冲掉
+		if (IsUnoccupied())
+		{
+			StartDialogue();
+		}
 		return;
 	}
 
-	if (OverlappingItem && Inventory)
+	if (OverlappingItem)
 	{
-		Inventory->AddItem(OverlappingItem->GetItemID(), OverlappingItem->GetItemQuantity());
-		OverlappingItem->Destroy();
-		OverlappingItem = nullptr;
+		// 空手拾取武器时直接装备；已经持有武器则收进背包
+		AWeapon* PickupWeapon = Cast<AWeapon>(OverlappingItem);
+		if (PickupWeapon && !EquippedWeapon)
+		{
+			EquipWeapon(PickupWeapon);
+			return;
+		}
+
+		if (Inventory)
+		{
+			Inventory->AddItem(OverlappingItem->GetItemID(), OverlappingItem->GetItemQuantity());
+			OverlappingItem->Destroy();
+			OverlappingItem = nullptr;
+		}
 	}
 }
 
@@ -150,6 +164,12 @@ void APanLingCharacter::SetHUDHealth()
 
 void APanLingCharacter::GetHit_Implementation(const FVector& ImpactPoint, AActor* Hitter)
 {
+	// 对话中受击：先结束对话，避免对话框与动作状态脱节
+	if (IsDialogueActive())
+	{
+		EndDialogue();
+	}
+
 	Super::GetHit_Implementation(ImpactPoint, Hitter);
 	SetWeaponCollisionEnabled(ECollisionEnabled::NoCollision);
 	if (IsAlive())
@@ -166,8 +186,21 @@ void APanLingCharacter::SetOverlappingItem(AItem* Item)
 
 void APanLingCharacter::Interact(ABaseNPC* NPC)
 {
-	OverlappingNPC = NPC;
-	if (!NPC && IsDialogueActive())
+	if (NPC)
+	{
+		OverlappingNPC = NPC;
+	}
+}
+
+void APanLingCharacter::InteractEnd(ABaseNPC* NPC)
+{
+	if (OverlappingNPC == NPC)
+	{
+		OverlappingNPC = nullptr;
+	}
+
+	// 只有离开的 NPC 正是当前对话对象时才结束对话，避免误关另一个 NPC 的对话
+	if (IsDialogueActive() && DialogueWidget && DialogueWidget->GetCurrentNPC() == NPC)
 	{
 		EndDialogue();
 	}
@@ -175,18 +208,26 @@ void APanLingCharacter::Interact(ABaseNPC* NPC)
 
 void APanLingCharacter::EquipWeapon(AWeapon* Weapon)
 {
+	if (!Weapon)
+	{
+		return;
+	}
+
 	Weapon->Equip(GetMesh(), FName("WeaponSocket"), this, this);
 	CharacterState = ECharacterState::ECS_EquippedOneHandedWeapon;
 	OverlappingItem = nullptr;
-	EquippedWeapon = Weapon;
+	// 走 SetEquippedWeapon 以便通知背包 UI 刷新“已装备武器”槽位
+	SetEquippedWeapon(Weapon);
 }
 
 void APanLingCharacter::AdvanceDialogue()
 {
-	if (!DialogueWidget) return;
+	if (!DialogueWidget || !IsDialogueActive())
+	{
+		return;
+	}
 
-	bool bHasMore = DialogueWidget->ContinueDialogue();
-	if (!bHasMore)
+	if (!DialogueWidget->ContinueDialogue())
 	{
 		EndDialogue();
 	}
@@ -298,6 +339,12 @@ void APanLingCharacter::PlayEquipMontage(const FName& SectionName)
 
 void APanLingCharacter::Die_Implementation()
 {
+	// 死亡时先关闭对话，避免对话框留在屏幕上
+	if (IsDialogueActive())
+	{
+		EndDialogue();
+	}
+
 	Super::Die_Implementation();
 
 	ActionState = EActionState::EAS_Dead;
@@ -305,12 +352,20 @@ void APanLingCharacter::Die_Implementation()
 
 void APanLingCharacter::FinishEquipping()
 {
-	ActionState = EActionState::EAS_Unoccupied;
+	// 只从换装状态恢复，避免迟到的动画通知覆盖对话/死亡等状态
+	if (ActionState == EActionState::EAS_EquippingWeapon)
+	{
+		ActionState = EActionState::EAS_Unoccupied;
+	}
 }
 
 void APanLingCharacter::HitReactEnd()
 {
-	ActionState = EActionState::EAS_Unoccupied;
+	// 只从受击状态恢复，避免迟到的动画通知覆盖对话/死亡等状态
+	if (ActionState == EActionState::EAS_HitReaction)
+	{
+		ActionState = EActionState::EAS_Unoccupied;
+	}
 }
 
 void APanLingCharacter::EnableCombo()
@@ -360,10 +415,19 @@ AActor* APanLingCharacter::GetLockTarget() const
 
 void APanLingCharacter::StartDialogue()
 {
-	if (!OverlappingNPC || !DialogueWidget) return;
+	if (!IsValid(OverlappingNPC) || !DialogueWidget || !IsUnoccupied())
+	{
+		return;
+	}
+
+	// 只有对话数据真正开始后才切换状态与输入模式
+	if (!DialogueWidget->StartDialogue(OverlappingNPC))
+	{
+		return;
+	}
 
 	ActionState = EActionState::EAS_Dialogue;
-	DialogueWidget->StartDialogue(OverlappingNPC);
+	OverlappingNPC->PlayDialoguekMontage();
 
 	if (APlayerController* PC = Cast<APlayerController>(GetController()))
 	{
@@ -377,11 +441,25 @@ void APanLingCharacter::StartDialogue()
 
 void APanLingCharacter::EndDialogue()
 {
+	// 先记住正在对话的 NPC：OverlappingNPC 可能已经被离开交互范围的事件清空
+	ABaseNPC* DialogueNPC = DialogueWidget ? DialogueWidget->GetCurrentNPC() : nullptr;
+
 	if (DialogueWidget)
 	{
 		DialogueWidget->EndDialogue();
-		OverlappingNPC->StopDialoguekMontage();
 	}
+
+	if (IsValid(DialogueNPC))
+	{
+		DialogueNPC->StopDialoguekMontage();
+	}
+
+	// 只有确实处于对话状态时才恢复动作与输入，避免覆盖攻击/死亡等状态
+	if (ActionState != EActionState::EAS_Dialogue)
+	{
+		return;
+	}
+
 	ActionState = EActionState::EAS_Unoccupied;
 
 	if (APlayerController* PC = Cast<APlayerController>(GetController()))
