@@ -11,11 +11,13 @@
 
 class UCameraComponent;
 class USpringArmComponent;
+class USphereComponent;
 class AItem;
 class UAnimMontage;
 class UPanLingOverlay;
 class ABaseNPC;
 class UDialogueWidget;
+class UCombatComponent;
 
 UCLASS()
 class PANLING_API APanLingCharacter : public ABaseCharacter, public IPickupInterface, public IInteractInterface
@@ -24,7 +26,6 @@ class PANLING_API APanLingCharacter : public ABaseCharacter, public IPickupInter
 
 public:
 	APanLingCharacter();
-	virtual void Tick(float DeltaTime) override;
 	virtual void Jump() override;
 	void EKeyPressed();
 	virtual void Attack() override;
@@ -40,6 +41,21 @@ public:
 	void EquipWeapon(AWeapon* Weapon);
 	void AdvanceDialogue();
 
+	/** 战斗与锁敌组件（攻击、连段、闪避、体力、锁定） */
+	FORCEINLINE UCombatComponent* GetCombatComponent() const { return CombatComponent; }
+
+	/** 战斗组件驱动角色所需的能力 */
+	void SetActionState(EActionState NewState) { ActionState = NewState; }
+	int32 GetAttackMontageSectionCount() const;
+	void PlayAttackMontageSection(int32 SectionIndex);
+	void PlayDodgeAnimation();
+	FORCEINLINE USphereComponent* GetLockSphere() const { return Sphere; }
+	FORCEINLINE UCameraComponent* GetCamera() const { return Camera; }
+	FORCEINLINE UPanLingOverlay* GetPanLingOverlay() const { return PanLingOverlay; }
+
+	/** 当前锁定目标（由战斗组件维护） */
+	AActor* GetLockTarget() const;
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -51,12 +67,9 @@ protected:
 	bool CanArm();
 	void Disarm();
 	void Arm();
-	virtual int32 PlayAttackMontage() override;
-	void PlayComboAttackMontage(UAnimMontage* AttackMontage, const TArray<FName> &SectionName);
 	void PlayEquipMontage(const FName& SectionName);
 	virtual void Die_Implementation() override;
-	bool HasEnoughStamina();
-	bool IsOccupied();
+	bool IsUnoccupied();
 
 	UFUNCTION(BlueprintCallable)
 	void AttachWeaponToBack();
@@ -77,15 +90,7 @@ protected:
 	void DisableCombo();
 
 private:
-	bool IsUnoccupied();
 	void InitializeHUD();
-	TArray<AActor*> FindBestLockTargets();
-	void UpdateCombatTarget();
-	void UpdateCurrentLockTarget();
-	void UpdateLockOnCameraView(float DeltaTime);
-	void CheckLockTarget();
-	void ShowLockTargetWidget();
-	void HideLockTargetWidget();
 
 	void StartDialogue();
 	void EndDialogue();
@@ -98,10 +103,11 @@ private:
 	UCameraComponent* Camera;
 
 	UPROPERTY(VisibleAnywhere)
-	class USphereComponent* Sphere;
+	USphereComponent* Sphere;
 
-	UPROPERTY(VisibleAnywhere)
-	AActor* CurrentLockTarget;
+	/** 战斗与锁敌逻辑所在的组件 */
+	UPROPERTY(VisibleAnywhere, Category = "Combat")
+	UCombatComponent* CombatComponent;
 
 	UPROPERTY(VisibleInstanceOnly)
 	AItem* OverlappingItem;
@@ -123,19 +129,9 @@ private:
 	UPROPERTY()
 	UDialogueWidget* DialogueWidget;
 
-	UPROPERTY(EditAnywhere, Category = "Combat")
-	double LockDistance = 1000.f;
-
-	UPROPERTY(EditAnywhere, Category = "Combat")
-	double MaxLockBreakDistance = 1250.0;
-
-	bool bCanCombo = false;
-	int32 ComboSection = 0;
-
 public:
 	bool IsDialogueActive() const { return ActionState == EActionState::EAS_Dialogue; }
 	FORCEINLINE ECharacterState GetCharacterState() const { return CharacterState; }
 	FORCEINLINE EActionState GetActionState() const { return ActionState; }
-	FORCEINLINE AActor* GetLockTarget() const { return CurrentLockTarget; }
 	FORCEINLINE ABaseNPC* GetOverlappingNPC() const { return OverlappingNPC; }
 };

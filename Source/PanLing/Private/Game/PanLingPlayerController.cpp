@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 
 #include "Game/PanLingPlayerController.h"
@@ -8,6 +8,9 @@
 #include "HUD/PanLingHUD.h"
 #include "HUD/InventoryWidget.h"
 #include "Components/InventoryComponent.h"
+#include "GameFramework/PlayerInput.h"
+#include "InputCoreTypes.h"
+#include "Kismet/GameplayStatics.h"
 
 void APanLingPlayerController::BeginPlay()
 {
@@ -149,28 +152,87 @@ void APanLingPlayerController::FkeyPressed()
 
 void APanLingPlayerController::Inventory()
 {
-	APanLingHUD* PanLingHUD = Cast<APanLingHUD>(this->GetHUD());
-	if (PanLingHUD)
+	// 暂停期间 Enhanced Input 默认不派发动作（UInputAction::bTriggerWhenPaused 为 false），
+	// 关闭背包由 InputKey 处理，这里只负责打开，避免两条路径重复切换。
+	if (IsPaused())
 	{
-		UInventoryWidget* InventoryWidget = PanLingHUD->GetPanLingInventory();
-		if (InventoryWidget && InventoryWidget->Visibility == ESlateVisibility::Hidden)
-		{
-			InventoryWidget->SetVisibility(ESlateVisibility::Visible);
-			bShowMouseCursor = true;
+		return;
+	}
 
-			FInputModeGameAndUI InputMode;
-			InputMode.SetWidgetToFocus(InventoryWidget->TakeWidget());
-			InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
-			SetInputMode(InputMode);
-		}
-		else if (InventoryWidget && InventoryWidget->Visibility == ESlateVisibility::Visible)
-		{
-			InventoryWidget->SetVisibility(ESlateVisibility::Hidden);
-			InventoryWidget->CloseContextMenu();
-			bShowMouseCursor = false;
+	// 对话是互斥界面，避免两个界面同时抢占输入模式与暂停状态
+	if (PanLingCharacter && PanLingCharacter->IsDialogueActive())
+	{
+		return;
+	}
 
-			FInputModeGameOnly InputMode;
-			SetInputMode(InputMode);
+	OpenInventory();
+}
+
+bool APanLingPlayerController::InputKey(const FInputKeyParams& Params)
+{
+	if (bInventoryOpen && Params.Event == IE_Pressed && Params.Key == EKeys::B)
+	{
+		CloseInventory();
+		// 吞掉这次按键：不交给 Super 记录按键状态，否则解除暂停后 Enhanced Input
+		// 读到 B 仍处于按下状态，会在下一帧立刻把背包重新打开。
+		return true;
+	}
+
+	return Super::InputKey(Params);
+}
+
+void APanLingPlayerController::OpenInventory()
+{
+	UInventoryWidget* Widget = GetInventoryWidget();
+	if (!Widget)
+	{
+		return;
+	}
+
+	// 先暂停再打开界面：暂停失败就不打开，避免出现“背包开着但角色仍可操作”的状态
+	if (!UGameplayStatics::SetGamePaused(this, true) || !IsPaused())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("APanLingPlayerController: 游戏暂停失败，已取消打开背包。"));
+		UGameplayStatics::SetGamePaused(this, false);
+		return;
+	}
+
+	bInventoryOpen = true;
+
+	Widget->SetVisibility(ESlateVisibility::Visible);
+	bShowMouseCursor = true;
+
+	FInputModeGameAndUI InputMode;
+	InputMode.SetWidgetToFocus(Widget->TakeWidget());
+	InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+	SetInputMode(InputMode);
+}
+
+void APanLingPlayerController::CloseInventory()
+{
+	// 即使取不到控件也要恢复暂停状态，避免永远卡在暂停里
+	if (UInventoryWidget* Widget = GetInventoryWidget())
+	{
+		Widget->SetVisibility(ESlateVisibility::Hidden);
+		Widget->CloseContextMenu();
+	}
+
+	bInventoryOpen = false;
+
+	bShowMouseCursor = false;
+	SetInputMode(FInputModeGameOnly());
+
+	UGameplayStatics::SetGamePaused(this, false);
+}
+
+UInventoryWidget* APanLingPlayerController::GetInventoryWidget()
+{
+	if (!InventoryWidget)
+	{
+		if (APanLingHUD* PanLingHUD = Cast<APanLingHUD>(GetHUD()))
+		{
+			InventoryWidget = PanLingHUD->GetPanLingInventory();
 		}
 	}
+	return InventoryWidget;
 }

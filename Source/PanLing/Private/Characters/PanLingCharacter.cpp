@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 
 #include "Characters/PanLingCharacter.h"
@@ -8,17 +8,15 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/AttributeComponent.h"
 #include "Components/SphereComponent.h"
-#include "MotionWarpingComponent.h"
+#include "Components/CombatComponent.h"
 #include "Components/InventoryComponent.h"
 #include "Items/Weapons/Weapon.h"
 #include "Animation/AnimMontage.h"
-#include "Interfaces/LockInterface.h"
 #include "HUD/PanLingHUD.h"
 #include "HUD/PanLingOverlay.h"
 #include "NPC/DialogueData.h"
 #include "NPC/BaseNPC.h"
 #include "HUD/DialogueWidget.h"
-#include "Kismet/KismetMathLibrary.h"
 
 APanLingCharacter::APanLingCharacter()
 {
@@ -41,7 +39,8 @@ APanLingCharacter::APanLingCharacter()
 	Sphere->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Sphere->SetCollisionResponseToAllChannels(ECollisionResponse::ECR_Overlap);
 	Sphere->SetCollisionResponseToChannel(ECollisionChannel::ECC_Pawn, ECollisionResponse::ECR_Ignore);
-	Sphere->SetSphereRadius(LockDistance);
+	// 实际锁定半径由战斗组件在 BeginPlay 时用 LockDistance 覆盖
+	Sphere->SetSphereRadius(1000.f);
 
 	SpringArm = CreateDefaultSubobject<USpringArmComponent>(TEXT("SpringArm"));
 	SpringArm->SetupAttachment(GetRootComponent());
@@ -50,19 +49,8 @@ APanLingCharacter::APanLingCharacter()
 
 	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
 	Camera->SetupAttachment(SpringArm);
-}
 
-void APanLingCharacter::Tick(float DeltaTime)
-{
-	Super::Tick(DeltaTime);
-	if (Attributes && PanLingOverlay)
-	{
-		Attributes->RegenStamina(DeltaTime);
-		PanLingOverlay->SetStaminaBarPercent(Attributes->GetStaminaPercent());
-	}
-
-	CheckLockTarget();
-	UpdateLockOnCameraView(DeltaTime);
+	CombatComponent = CreateDefaultSubobject<UCombatComponent>(TEXT("CombatComponent"));
 }
 
 void APanLingCharacter::Jump()
@@ -99,38 +87,26 @@ void APanLingCharacter::EKeyPressed()
 
 void APanLingCharacter::Attack()
 {
-	if (!CanAttack()) return;
-
-	UpdateCombatTarget();
-	PlayAttackMontage();
-	ActionState = EActionState::EAS_Attacking;
+	if (CombatComponent)
+	{
+		CombatComponent->Attack();
+	}
 }
 
 void APanLingCharacter::Dodge()
 {
-	if (IsOccupied() || !HasEnoughStamina()) return;
-
-	PlayDodgeMontage();
-	ActionState = EActionState::EAS_Dodge;
-
-	if (Attributes && PanLingOverlay)
+	if (CombatComponent)
 	{
-		Attributes->UseStamina(Attributes->GetDodgeCost());
-		PanLingOverlay->SetStaminaBarPercent(Attributes->GetStaminaPercent());
+		CombatComponent->Dodge();
 	}
 }
 
 void APanLingCharacter::Lock()
 {
-	UpdateCurrentLockTarget();
-	if (CurrentLockTarget)
+	if (CombatComponent)
 	{
-		GetCharacterMovement()->bOrientRotationToMovement = false;
-		bUseControllerRotationYaw = true;
-		return;
+		CombatComponent->ToggleLock();
 	}
-	GetCharacterMovement()->bOrientRotationToMovement = true;
-	bUseControllerRotationYaw = false;
 }
 
 void APanLingCharacter::FKeyPressed()
@@ -216,6 +192,26 @@ void APanLingCharacter::AdvanceDialogue()
 	}
 }
 
+int32 APanLingCharacter::GetAttackMontageSectionCount() const
+{
+	return AttackMontageSections.Num();
+}
+
+void APanLingCharacter::PlayAttackMontageSection(int32 SectionIndex)
+{
+	if (!AttackMontage || !AttackMontageSections.IsValidIndex(SectionIndex))
+	{
+		return;
+	}
+
+	PlayMontageSection(AttackMontage, AttackMontageSections[SectionIndex]);
+}
+
+void APanLingCharacter::PlayDodgeAnimation()
+{
+	PlayDodgeMontage();
+}
+
 void APanLingCharacter::BeginPlay()
 {
 	Super::BeginPlay();
@@ -226,20 +222,25 @@ void APanLingCharacter::BeginPlay()
 
 void APanLingCharacter::AttackEnd()
 {
-	ActionState = EActionState::EAS_Unoccupied;
-	ComboSection = 0;
+	if (CombatComponent)
+	{
+		CombatComponent->AttackEnd();
+	}
 }
 
 void APanLingCharacter::DodgeEnd()
 {
 	Super::DodgeEnd();
-	ActionState = EActionState::EAS_Unoccupied;
+
+	if (CombatComponent)
+	{
+		CombatComponent->DodgeEnd();
+	}
 }
 
 bool APanLingCharacter::CanAttack()
 {
-	return (ActionState == EActionState::EAS_Unoccupied || ActionState == EActionState::EAS_Attacking) && 
-		CharacterState == ECharacterState::ECS_EquippedOneHandedWeapon;
+	return CombatComponent && CombatComponent->CanAttack();
 }
 
 bool APanLingCharacter::CanDisarm()
@@ -267,28 +268,6 @@ void APanLingCharacter::Arm()
 	PlayEquipMontage(FName("Equip"));
 	CharacterState = ECharacterState::ECS_EquippedOneHandedWeapon;
 	ActionState = EActionState::EAS_EquippingWeapon;
-}
-
-int32 APanLingCharacter::PlayAttackMontage()
-{
-	PlayComboAttackMontage(AttackMontage, AttackMontageSections);
-	return ComboSection;
-}
-
-void APanLingCharacter::PlayComboAttackMontage(UAnimMontage* Montage, const TArray<FName>& SectionName)
-{
-	ComboSection %= SectionName.Num();
-	if (IsUnoccupied())
-	{
-		PlayMontageSection(Montage, SectionName[ComboSection++]);
-		return ;
-	}
-
-	if (bCanCombo)
-	{
-		bCanCombo = false;
-		PlayMontageSection(Montage, SectionName[ComboSection++]);
-	}
 }
 
 void APanLingCharacter::AttachWeaponToBack()
@@ -324,16 +303,6 @@ void APanLingCharacter::Die_Implementation()
 	ActionState = EActionState::EAS_Dead;
 }
 
-bool APanLingCharacter::HasEnoughStamina()
-{
-	return Attributes && Attributes->GetStamina() > Attributes->GetDodgeCost();
-}
-
-bool APanLingCharacter::IsOccupied()
-{
-	return ActionState != EActionState::EAS_Unoccupied;
-}
-
 void APanLingCharacter::FinishEquipping()
 {
 	ActionState = EActionState::EAS_Unoccupied;
@@ -346,13 +315,18 @@ void APanLingCharacter::HitReactEnd()
 
 void APanLingCharacter::EnableCombo()
 {
-	bCanCombo = true;
+	if (CombatComponent)
+	{
+		CombatComponent->EnableCombo();
+	}
 }
 
 void APanLingCharacter::DisableCombo()
 {
-	bCanCombo = false;
-	ComboSection = 0;
+	if (CombatComponent)
+	{
+		CombatComponent->DisableCombo();
+	}
 }
 
 bool APanLingCharacter::IsUnoccupied()
@@ -379,230 +353,9 @@ void APanLingCharacter::InitializeHUD()
 	}
 }
 
-TArray<AActor*> APanLingCharacter::FindBestLockTargets()
+AActor* APanLingCharacter::GetLockTarget() const
 {
-	TArray<AActor*> SortedTargets;
-	if (!Sphere) return SortedTargets;
-
-	Sphere->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-	TArray<AActor*> OverlappingActors;
-	Sphere->GetOverlappingActors(OverlappingActors);
-
-	struct FLockTargetInfo
-	{
-		AActor* Target;
-		double Score;
-	};
-	
-	TArray<FLockTargetInfo> LockTargets;
-
-	const FVector PlayerForward = GetActorForwardVector();
-	const FVector PlayerLocation = GetActorLocation();
-
-	for (AActor* Actor : OverlappingActors)
-	{
-		ILockInterface* LockInterface = Cast<ILockInterface>(Actor);
-		if (!LockInterface || Actor->ActorHasTag("Dead")) continue;
-
-		const FVector TargetLocation = LockInterface->GetLockTargetLocation();
-		FVector DirToTarget = (TargetLocation - PlayerLocation);
-		const double Distance = DirToTarget.Size();
-
-		if (Distance < 0.1) continue;
-		DirToTarget.Normalize();
-
-		const double DotResult = FVector::DotProduct(PlayerForward, DirToTarget);
-
-		if (DotResult >= 0)
-		{
-			const double Score = DotResult / (Distance * 0.001);
-			LockTargets.Add(FLockTargetInfo(Actor, Score));
-		}
-	}
-	Sphere->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-
-	LockTargets.Sort([](const FLockTargetInfo& A, const FLockTargetInfo& B) {
-		return A.Score > B.Score;
-	});
-
-	for (const FLockTargetInfo& Info : LockTargets)
-	{
-		SortedTargets.Add(Info.Target);
-	}
-	return SortedTargets;
-}
-
-void APanLingCharacter::UpdateCombatTarget()
-{
-	if (CombatTarget && !CombatTarget->ActorHasTag(FName("Dead")))
-	{
-		return;
-	}
-
-	if (CurrentLockTarget)
-	{
-		CombatTarget = CurrentLockTarget;
-	}
-	else
-	{
-		TArray<AActor*> TrackedTargets = FindBestLockTargets();
-		if (TrackedTargets.Num() > 0)
-		{
-			CombatTarget = TrackedTargets[0];
-		}
-		else
-		{
-			CombatTarget = nullptr;
-		}
-	}
-	if (CombatTarget && CombatTarget->ActorHasTag(FName("Dead")))
-	{
-		CombatTarget = nullptr;
-	}
-	if (!CombatTarget && MotionWarping)
-	{
-		MotionWarping->RemoveAllWarpTargets();
-	}
-}
-
-void APanLingCharacter::UpdateCurrentLockTarget()
-{
-	TArray<AActor*> LockTargets = FindBestLockTargets();
-	if (LockTargets.Num() == 0)
-	{
-		HideLockTargetWidget();
-		CurrentLockTarget = nullptr;
-		return;
-	}
-	if (!CurrentLockTarget)
-	{
-		CurrentLockTarget = LockTargets[0];
-		ShowLockTargetWidget();
-		return;
-	}
-	int32 CurrentIndex = INDEX_NONE;
-	LockTargets.Find(CurrentLockTarget, CurrentIndex);
-	if (CurrentIndex != INDEX_NONE)
-	{
-		if (CurrentIndex == LockTargets.Num() - 1)
-		{
-			HideLockTargetWidget();
-			CurrentLockTarget = nullptr;
-		}
-		else
-		{
-			HideLockTargetWidget();
-			CurrentLockTarget = LockTargets[CurrentIndex + 1];
-			ShowLockTargetWidget();
-		}
-	}
-	else
-	{
-		CurrentLockTarget = LockTargets[0];
-		ShowLockTargetWidget();
-	}
-}
-
-void APanLingCharacter::UpdateLockOnCameraView(float DeltaTime)
-{
-	if (!CurrentLockTarget || !GetController()) return;
-
-	ILockInterface* LockInterface = Cast<ILockInterface>(CurrentLockTarget);
-	if (!LockInterface) return;
-
-	const FVector CameraLocation = Camera->GetComponentLocation();
-	const FVector TargetLocation = LockInterface->GetLockTargetLocation();
-
-	FRotator TargetRotation = UKismetMathLibrary::FindLookAtRotation(CameraLocation, TargetLocation);
-
-	TargetRotation.Pitch -= 8.f;
-	TargetRotation.Roll = 0.f;
-
-	FRotator CurrentControlRotation = GetControlRotation();
-
-	const float InterpSpeed = 7.f;
-	FRotator NewControlRotation = FMath::RInterpTo(CurrentControlRotation, TargetRotation, DeltaTime, InterpSpeed);
-
-	GetController()->SetControlRotation(NewControlRotation);
-}
-
-void APanLingCharacter::CheckLockTarget()
-{
-	if (!CurrentLockTarget) return;
-
-	bool bShouldUnlock = false;
-
-	if (CurrentLockTarget->ActorHasTag(FName("Dead")))
-	{
-		bShouldUnlock = true;
-	}
-	else
-	{
-		const double DistanceToTarget = FVector::Distance(GetActorLocation(), CurrentLockTarget->GetActorLocation());
-		if (DistanceToTarget > MaxLockBreakDistance)
-		{
-			bShouldUnlock = true;
-		}
-	}
-
-	FHitResult HitResult;
-	FCollisionQueryParams QueryParams;
-	QueryParams.AddIgnoredActor(this);
-	QueryParams.AddIgnoredActor(CurrentLockTarget);
-
-	bool bHit = GetWorld()->LineTraceSingleByChannel(
-		HitResult,
-		GetActorLocation() + FVector(0, 0, 60),
-		CurrentLockTarget->GetActorLocation(),
-		ECollisionChannel::ECC_Visibility,
-		QueryParams
-	);
-	if (bHit)
-	{
-		bShouldUnlock = true;
-	}
-
-	if (bShouldUnlock)
-	{
-		HideLockTargetWidget();
-		CurrentLockTarget = nullptr;
-
-		if (GetCharacterMovement())
-		{
-			GetCharacterMovement()->bOrientRotationToMovement = true;
-		}
-		bUseControllerRotationYaw = false;
-
-		if (CombatTarget == CurrentLockTarget && MotionWarping)
-		{
-			CombatTarget = nullptr;
-			MotionWarping->RemoveAllWarpTargets();
-		}
-	}
-}
-
-void APanLingCharacter::ShowLockTargetWidget()
-{
-	if (CurrentLockTarget)
-	{
-		ILockInterface* LockInterface = Cast<ILockInterface>(CurrentLockTarget);
-		if (LockInterface)
-		{
-			LockInterface->ShowLockedWidget();
-		}
-	}
-}
-
-void APanLingCharacter::HideLockTargetWidget()
-{
-	if (CurrentLockTarget)
-	{
-		ILockInterface* LockInterface = Cast<ILockInterface>(CurrentLockTarget);
-		if (LockInterface)
-		{
-			LockInterface->HideLockedWidget();
-		}
-	}
+	return CombatComponent ? CombatComponent->GetLockTarget() : nullptr;
 }
 
 void APanLingCharacter::StartDialogue()

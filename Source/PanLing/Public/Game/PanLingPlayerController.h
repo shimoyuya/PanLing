@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 #pragma once
 
@@ -10,6 +10,7 @@
 class APanLingCharacter;
 class UInputMappingContext;
 class UInputAction;
+class UInventoryWidget;
 
 /**
  * 
@@ -21,6 +22,9 @@ class PANLING_API APanLingPlayerController : public APlayerController
 public:
 	virtual void BeginPlay() override;
 	virtual void SetupInputComponent() override;
+
+	/** 背包打开时世界处于暂停，Enhanced Input 不再派发动作，关闭背包的按键在这里单独接收 */
+	virtual bool InputKey(const FInputKeyParams& Params) override;
 
 protected:
 	void Move(const FInputActionValue& Value);
@@ -35,6 +39,15 @@ protected:
 	void Inventory();
 
 private:
+	void OpenInventory();
+	void CloseInventory();
+	UInventoryWidget* GetInventoryWidget();
+
+	UPROPERTY()
+	UInventoryWidget* InventoryWidget = nullptr;
+
+	bool bInventoryOpen = false;
+
 	UPROPERTY(EditAnywhere, Category = "Inputs")
 	UInputMappingContext* PanLingContext;
 
