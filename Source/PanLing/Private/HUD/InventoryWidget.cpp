@@ -1,0 +1,259 @@
+﻿// Fill out your copyright notice in the Description page of Project Settings.
+
+
+#include "HUD/InventoryWidget.h"
+#include "Components/UniformGridPanel.h"
+#include "Components/UniformGridSlot.h"
+#include "HUD/InventorySlotWidget.h"
+#include "Components/InventoryComponent.h"
+#include "Components/AttributeComponent.h"
+#include "Characters/PanLingCharacter.h"
+#include "HUD/ContextMenu.h"
+#include "Items/Weapons/Weapon.h"
+#include "Blueprint/SlateBlueprintLibrary.h"
+
+void UInventoryWidget::InitializeInventorySlots()
+{
+    if (!InventorySlots || !SlotWidgetClass) return;
+
+    InventorySlots->ClearChildren();
+    CachedSlotWidgets.Empty();
+
+    PC = GetOwningPlayer();
+    if (!PC) return;
+
+    for (int32 Row = 0; Row < RowCount; ++Row)
+    {
+        for (int32 Col = 0; Col < ColumnCount; ++Col)
+        {
+            UInventorySlotWidget* NewSlot = CreateWidget<UInventorySlotWidget>(PC, SlotWidgetClass);
+            if (NewSlot)
+            {
+                NewSlot->SetParentInventoryWidget(this);
+                NewSlot->SetSlotIndex(CachedSlotWidgets.Num());
+
+                UUniformGridSlot* GridSlot = InventorySlots->AddChildToUniformGrid(NewSlot);
+                if (GridSlot)
+                {
+                    GridSlot->SetRow(Row);
+                    GridSlot->SetColumn(Col);
+                }
+                FInventorySlot EmptySlot;
+                NewSlot->UpdateSlot(EmptySlot, nullptr);
+                CachedSlotWidgets.Add(NewSlot);
+            }
+        }
+    }
+}
+
+void UInventoryWidget::RefreshInventoryUI(UInventoryComponent* InventoryComp)
+{
+    if (!InventoryComp) return;
+
+    const TArray<FInventorySlot>& SlotsData = InventoryComp->GetInventorySlots();
+    UDataTable* ItemDataTable = InventoryComp->GetItemDataTable();
+
+    for (int32 i = 0; i < CachedSlotWidgets.Num(); ++i)
+    {
+        if (i < SlotsData.Num())
+        {
+            const FInventorySlot& SlotInfo = SlotsData[i];
+            const FItemData* ItemData = nullptr;
+
+            if (!SlotInfo.IsEmpty() && ItemDataTable)
+            {
+                ItemData = ItemDataTable->FindRow<FItemData>(SlotInfo.ItemID, TEXT("InventoryUI Update"));
+            }
+
+            CachedSlotWidgets[i]->UpdateSlot(SlotInfo, ItemData);
+        }
+    }
+}
+
+void UInventoryWidget::ShowContextMenuForSlot(int32 SlotIndex, FVector2D ScreenPosition, EItemType SlotType)
+{
+    CloseContextMenu();
+
+    if (!CachedInventoryComp) return;
+    const TArray<FInventorySlot>& Slots = CachedInventoryComp->GetInventorySlots();
+    if (!Slots.IsValidIndex(SlotIndex) || Slots[SlotIndex].IsEmpty()) return;
+
+    if (ContextMenuClass && PC)
+    {
+        CurrentContextMenu = CreateWidget<UContextMenu>(PC, ContextMenuClass);
+        if (CurrentContextMenu)
+        {
+            CurrentContextMenu->Init(SlotIndex, this, SlotType);
+
+            FVector2D PixelPosition;
+            FVector2D ViewportPosition;
+            USlateBlueprintLibrary::AbsoluteToViewport(this, ScreenPosition, PixelPosition, ViewportPosition);
+            CurrentContextMenu->SetPositionInViewport(ViewportPosition, false);
+
+            CurrentContextMenu->AddToViewport();
+        }
+    }
+
+}
+
+void UInventoryWidget::EquipItem(int32 SlotIndex)
+{
+    if (!CachedCharacter || !CachedInventoryComp) return;
+
+    FItemData ItemData;
+    if (!CanEquipItem(SlotIndex, ItemData)) return;
+
+    AWeapon* OldWeapon = CachedCharacter->GetEquippedWeapon();
+    if (OldWeapon)
+    {
+        if (!CachedInventoryComp->AddItem(OldWeapon->GetItemID(), 1))
+        {
+            if (GEngine)
+            {
+                GEngine->AddOnScreenDebugMessage(-1, 5.f, FColor::Red, TEXT("包已满，无法装备新武器"));
+            }
+            return;
+        }
+        OldWeapon->Destroy();
+        CachedCharacter->SetEquippedWeapon(nullptr);
+    }
+
+    UWorld* World = GetWorld();
+    if (World && ItemData.ItemClass)
+    {
+        AWeapon* NewWeapon = World->SpawnActor<AWeapon>(ItemData.ItemClass);
+        if (NewWeapon)
+        {
+            NewWeapon->SetItemID(ItemData.ItemID);
+            CachedCharacter->EquipWeapon(NewWeapon);
+            CachedInventoryComp->RemoveItem(ItemData.ItemID, 1);
+            RefreshInventoryUI(CachedInventoryComp);
+        }
+    }
+    CloseContextMenu();
+}
+
+void UInventoryWidget::DiscardItem(int32 SlotIndex)
+{
+    if (!CachedCharacter || !CachedInventoryComp) return;
+
+    const TArray<FInventorySlot>& Slots = CachedInventoryComp->GetInventorySlots();
+    if (!Slots.IsValidIndex(SlotIndex)) return;
+
+    const FInventorySlot& ItemSlot = Slots[SlotIndex];
+    if (ItemSlot.IsEmpty()) return;
+
+    UDataTable* DataTable = CachedInventoryComp->GetItemDataTable();
+    FItemData* ItemRow = DataTable->FindRow<FItemData>(ItemSlot.ItemID, TEXT("Discard"));
+    if (!ItemRow) return;
+
+    SpawnDroppedItem(*ItemRow, ItemSlot.Quantity);
+    CachedInventoryComp->RemoveItem(ItemSlot.ItemID, ItemSlot.Quantity);
+    RefreshInventoryUI(CachedInventoryComp);
+    CloseContextMenu();
+}
+
+void UInventoryWidget::UseItem(int32 SlotIndex)
+{
+    if (!CachedCharacter || !CachedInventoryComp) return;
+
+    const TArray<FInventorySlot>& Slots = CachedInventoryComp->GetInventorySlots();
+    if (!Slots.IsValidIndex(SlotIndex)) return;
+
+    const FInventorySlot& ItemSlot = Slots[SlotIndex];
+    if (ItemSlot.IsEmpty()) return;
+
+    UDataTable* DataTable = CachedInventoryComp->GetItemDataTable();
+    if (!DataTable) return;
+
+    FItemData* ItemRow = DataTable->FindRow<FItemData>(ItemSlot.ItemID, TEXT("UseItem"));
+    if (!ItemRow) return;
+
+    if (ItemRow->ItemType != EItemType::EIT_Consume) return;
+
+    const float HealValue = ItemRow->Value;
+    if (HealValue > 0.f)
+    {
+        UAttributeComponent* Attributes = CachedCharacter->GetAttributeComponent();
+        if (Attributes)
+        {
+            Attributes->AddHealth(HealValue);
+            CachedCharacter->SetHUDHealth();
+        }
+    }
+
+    CachedInventoryComp->RemoveItem(ItemSlot.ItemID, 1);
+    RefreshInventoryUI(CachedInventoryComp);
+    CloseContextMenu();
+}
+
+void UInventoryWidget::CloseContextMenu()
+{
+    if (CurrentContextMenu)
+    {
+        CurrentContextMenu->RemoveFromParent();
+        CurrentContextMenu = nullptr;
+    }
+}
+
+void UInventoryWidget::NativeConstruct()
+{
+    Super::NativeConstruct();
+
+    PC = GetOwningPlayer();
+    if (!PC) return;
+
+    CachedCharacter = Cast<APanLingCharacter>(PC->GetPawn());
+    if (CachedCharacter)
+    {
+        CachedInventoryComp = CachedCharacter->FindComponentByClass<UInventoryComponent>();
+    }
+}
+
+FReply UInventoryWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+    if (CurrentContextMenu)
+    {
+        CloseContextMenu();
+        return FReply::Handled();
+    }
+    return Super::NativeOnMouseButtonDown(InGeometry, InMouseEvent);
+}
+
+bool UInventoryWidget::CanEquipItem(int32 SlotIndex, FItemData& OutItemData)
+{
+    if (!CachedInventoryComp) return false;
+
+    const TArray<FInventorySlot>& Slots = CachedInventoryComp->GetInventorySlots();
+    if (!Slots.IsValidIndex(SlotIndex) || Slots[SlotIndex].IsEmpty()) return false;
+
+    const FInventorySlot& ItemSlot = Slots[SlotIndex];
+    UDataTable* DataTable = CachedInventoryComp->GetItemDataTable();
+    FItemData* ItemRow = DataTable->FindRow<FItemData>(ItemSlot.ItemID, TEXT("Equip"));
+    if (!ItemRow) return false;
+
+    if (ItemRow->ItemType != EItemType::EIT_Weapon) return false;
+
+    OutItemData = *ItemRow;
+    return true;
+}
+
+void UInventoryWidget::SpawnDroppedItem(const FItemData& ItemData, int32 Quantity)
+{
+    if (!CachedCharacter || !ItemData.ItemClass) return;
+
+    UWorld* World = GetWorld();
+    if (!World) return;
+
+    FVector SpawnLocation = CachedCharacter->GetActorLocation() + CachedCharacter->GetActorForwardVector() * 100.0f;
+    FActorSpawnParameters SpawnParams;
+    SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+
+    AItem* DroppedItem = World->SpawnActor<AItem>(ItemData.ItemClass, SpawnLocation, FRotator::ZeroRotator, SpawnParams);
+
+    if (DroppedItem)
+    {
+        DroppedItem->SetItemID(ItemData.ItemID);
+        DroppedItem->SetItemQuantity(Quantity);
+    }
+}
