@@ -109,3 +109,40 @@ void UInventoryComponent::NotifyEquippedWeaponChanged()
 {
     OnEquippedWeaponChanged.Broadcast();
 }
+
+bool UInventoryComponent::RemoveItemFromSlot(int32 SlotIndex, int32 Amount)
+{
+    if (!InventorySlots.IsValidIndex(SlotIndex) || Amount <= 0)
+    {
+        return false;
+    }
+
+    FInventorySlot& Slot = InventorySlots[SlotIndex];
+    if (Slot.IsEmpty())
+    {
+        return false;
+    }
+
+    Slot.Quantity -= Amount;
+    if (Slot.Quantity <= 0)
+    {
+        Slot.Clear();
+    }
+
+    OnInventoryUpdate.Broadcast(this);
+    return true;
+}
+
+bool UInventoryComponent::ReplaceItemAtSlot(int32 SlotIndex, FName ItemID, int32 Quantity)
+{
+    if (!InventorySlots.IsValidIndex(SlotIndex) || ItemID.IsNone() || Quantity <= 0)
+    {
+        return false;
+    }
+
+    InventorySlots[SlotIndex].ItemID = ItemID;
+    InventorySlots[SlotIndex].Quantity = Quantity;
+
+    OnInventoryUpdate.Broadcast(this);
+    return true;
+}

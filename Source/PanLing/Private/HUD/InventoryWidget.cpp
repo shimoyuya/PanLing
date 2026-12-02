@@ -145,33 +145,58 @@ void UInventoryWidget::EquipItem(int32 SlotIndex)
     FItemData ItemData;
     if (!CanEquipItem(SlotIndex, ItemData)) return;
 
+    const TArray<FInventorySlot>& Slots = CachedInventoryComp->GetInventorySlots();
+    if (!Slots.IsValidIndex(SlotIndex)) return;
+
+    // 先拷贝一份：换装过程中该格子会被改写
+    const FInventorySlot EquipSlot = Slots[SlotIndex];
+
+    // 先把新武器生成出来，失败时背包与角色状态都保持原样
+    UWorld* World = GetWorld();
+    AWeapon* NewWeapon = (World && ItemData.ItemClass) ? World->SpawnActor<AWeapon>(ItemData.ItemClass) : nullptr;
+    if (!NewWeapon)
+    {
+        return;
+    }
+    NewWeapon->SetItemID(ItemData.ItemID);
+
     AWeapon* OldWeapon = CachedCharacter->GetEquippedWeapon();
     if (OldWeapon)
     {
-        if (!CachedInventoryComp->AddItem(OldWeapon->GetItemID(), 1))
+        // 旧武器直接占回“被换下的那一格”，位置固定、不会复制或丢失
+        bool bSwapped = false;
+        if (EquipSlot.Quantity <= 1)
         {
+            bSwapped = CachedInventoryComp->ReplaceItemAtSlot(SlotIndex, OldWeapon->GetItemID(), 1);
+        }
+        else if (CachedInventoryComp->AddItem(OldWeapon->GetItemID(), 1))
+        {
+            // 理论上武器不会堆叠；真遇到堆叠时先放回空位，再从指定格扣一个
+            bSwapped = CachedInventoryComp->RemoveItemFromSlot(SlotIndex, 1);
+        }
+
+        if (!bSwapped)
+        {
+            NewWeapon->Destroy();
             if (GEngine)
             {
                 GEngine->AddOnScreenDebugMessage(-1, 5.f, FColor::Red, TEXT("包已满，无法装备新武器"));
             }
             return;
         }
+
         OldWeapon->Destroy();
         CachedCharacter->SetEquippedWeapon(nullptr);
     }
-
-    UWorld* World = GetWorld();
-    if (World && ItemData.ItemClass)
+    else if (!CachedInventoryComp->RemoveItemFromSlot(SlotIndex, 1))
     {
-        AWeapon* NewWeapon = World->SpawnActor<AWeapon>(ItemData.ItemClass);
-        if (NewWeapon)
-        {
-            NewWeapon->SetItemID(ItemData.ItemID);
-            CachedCharacter->EquipWeapon(NewWeapon);
-            CachedInventoryComp->RemoveItem(ItemData.ItemID, 1);
-            RefreshInventoryUI(CachedInventoryComp);
-        }
+        // 空手换装：直接消耗这一格
+        NewWeapon->Destroy();
+        return;
     }
+
+    CachedCharacter->EquipWeapon(NewWeapon);
+    RefreshInventoryUI(CachedInventoryComp);
     CloseContextMenu();
 }
 
@@ -182,15 +207,17 @@ void UInventoryWidget::DiscardItem(int32 SlotIndex)
     const TArray<FInventorySlot>& Slots = CachedInventoryComp->GetInventorySlots();
     if (!Slots.IsValidIndex(SlotIndex)) return;
 
-    const FInventorySlot& ItemSlot = Slots[SlotIndex];
+    const FInventorySlot ItemSlot = Slots[SlotIndex];
     if (ItemSlot.IsEmpty()) return;
 
     UDataTable* DataTable = CachedInventoryComp->GetItemDataTable();
+    if (!DataTable) return;
+
     FItemData* ItemRow = DataTable->FindRow<FItemData>(ItemSlot.ItemID, TEXT("Discard"));
     if (!ItemRow) return;
 
     SpawnDroppedItem(*ItemRow, ItemSlot.Quantity);
-    CachedInventoryComp->RemoveItem(ItemSlot.ItemID, ItemSlot.Quantity);
+    CachedInventoryComp->RemoveItemFromSlot(SlotIndex, ItemSlot.Quantity);
     RefreshInventoryUI(CachedInventoryComp);
     CloseContextMenu();
 }
@@ -224,7 +251,7 @@ void UInventoryWidget::UseItem(int32 SlotIndex)
         }
     }
 
-    CachedInventoryComp->RemoveItem(ItemSlot.ItemID, 1);
+    CachedInventoryComp->RemoveItemFromSlot(SlotIndex, 1);
     RefreshInventoryUI(CachedInventoryComp);
     CloseContextMenu();
 }
@@ -271,6 +298,8 @@ bool UInventoryWidget::CanEquipItem(int32 SlotIndex, FItemData& OutItemData)
 
     const FInventorySlot& ItemSlot = Slots[SlotIndex];
     UDataTable* DataTable = CachedInventoryComp->GetItemDataTable();
+    if (!DataTable) return false;
+
     FItemData* ItemRow = DataTable->FindRow<FItemData>(ItemSlot.ItemID, TEXT("Equip"));
     if (!ItemRow) return false;
 

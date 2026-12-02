@@ -22,10 +22,10 @@ protected:
 private:
 	// 当前生命值
 	UPROPERTY(EditAnywhere, Category = "Actor Attributes")
-	float Health;
+	float Health = 100;
 
 	UPROPERTY(EditAnywhere, Category = "Actor Attributes")
-	float MaxHealth;
+	float MaxHealth = 100;
 
 	// 当前体力
 	UPROPERTY(EditAnywhere, Category = "Actor Attributes")
