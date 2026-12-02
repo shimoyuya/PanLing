@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 #pragma once
 
@@ -48,8 +48,18 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Dialogue")
 	UAnimMontage* DialogueMontage;
 
+	/** 任务系统使用的 NPC ID（与对话任务的 TargetID 对应） */
+	UPROPERTY(EditAnywhere, Category = "Quest")
+	FName NPCID;
+
+	/** 对话结束后自动开始的任务 ID（可空） */
+	UPROPERTY(EditAnywhere, Category = "Quest")
+	FName StartQuestOnDialogueEnd;
+
 public:
 	FORCEINLINE class UDataTable* GetDialogueDataTable() const { return DialogueDataTable; }
 	FORCEINLINE FName GetStartDialogueID() const { return StartDialogueID; }
 	FORCEINLINE void SetStartDialogueID(FName NewID) { StartDialogueID = NewID; }
+	FORCEINLINE FName GetNPCID() const { return NPCID; }
+	FORCEINLINE FName GetStartQuestOnDialogueEnd() const { return StartQuestOnDialogueEnd; }
 };

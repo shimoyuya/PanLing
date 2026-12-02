@@ -49,7 +49,12 @@ bool UDialogueWidget::StartDialogue(ABaseNPC* NPC)
 
 bool UDialogueWidget::ContinueDialogue()
 {
-    if (!CurrentDataTable)  return false;
+    // 对话链最后一行会把 CurrentDialogueID 设为 None，此时直接返回 false，
+    // 不要用 None 去 FindRow（会刷 “requested invalid row 'None'” 的警告）
+    if (!CurrentDataTable || CurrentDialogueID.IsNone())
+    {
+        return false;
+    }
 
     FDialogueDate* Data = CurrentDataTable->FindRow<FDialogueDate>(CurrentDialogueID, TEXT("Dialogue"));
     if (Data)

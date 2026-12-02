@@ -42,6 +42,9 @@ public:
 	void EquipWeapon(AWeapon* Weapon);
 	void AdvanceDialogue();
 
+	/** 死亡界面点击重生：恢复属性/碰撞/状态并传送回 PlayerStart */
+	void Respawn();
+
 	/** 战斗与锁敌组件（攻击、连段、闪避、体力、锁定） */
 	FORCEINLINE UCombatComponent* GetCombatComponent() const { return CombatComponent; }
 
@@ -132,6 +135,7 @@ private:
 
 public:
 	bool IsDialogueActive() const { return ActionState == EActionState::EAS_Dialogue; }
+	FORCEINLINE bool IsDead() const { return ActionState == EActionState::EAS_Dead; }
 	FORCEINLINE ECharacterState GetCharacterState() const { return CharacterState; }
 	FORCEINLINE EActionState GetActionState() const { return ActionState; }
 	FORCEINLINE ABaseNPC* GetOverlappingNPC() const { return OverlappingNPC; }

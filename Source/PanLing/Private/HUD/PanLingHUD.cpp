@@ -5,6 +5,9 @@
 #include "HUD/PanLingOverlay.h"
 #include "HUD/InventoryWidget.h"
 #include "HUD/DialogueWidget.h"
+#include "HUD/QuestWidget.h"
+#include "HUD/StartMenuWidget.h"
+#include "HUD/PauseMenuWidget.h"
 #include "Game/PanLingPlayerController.h"
 #include "Characters/PanLingCharacter.h"
 #include "Components/InventoryComponent.h"
@@ -22,6 +25,9 @@ void APanLingHUD::BeginPlay()
 	InitializePanLingOverlay(PlayerController);
 	InitializeInventory(PlayerController);
 	InitializeDialogue(PlayerController);
+	InitializeQuest(PlayerController);
+	InitializeStartMenu(PlayerController);
+	InitializePauseMenu(PlayerController);
 }
 
 void APanLingHUD::InitializePanLingOverlay(APlayerController* Controller)
@@ -61,5 +67,43 @@ void APanLingHUD::InitializeDialogue(APlayerController* Controller)
 		DialogueWidget = CreateWidget<UDialogueWidget>(Controller, DialogueWidgetClass);
 		DialogueWidget->AddToViewport();
 		DialogueWidget->SetVisibility(ESlateVisibility::Hidden);
+	}
+}
+
+void APanLingHUD::InitializeQuest(APlayerController* Controller)
+{
+	if (QuestWidgetClass)
+	{
+		QuestWidget = CreateWidget<UQuestWidget>(Controller, QuestWidgetClass);
+		if (QuestWidget)
+		{
+			QuestWidget->AddToViewport();
+		}
+	}
+}
+
+void APanLingHUD::InitializeStartMenu(APlayerController* Controller)
+{
+	if (StartMenuWidgetClass)
+	{
+		StartMenuWidget = CreateWidget<UStartMenuWidget>(Controller, StartMenuWidgetClass);
+		if (StartMenuWidget)
+		{
+			StartMenuWidget->AddToViewport(10);
+			StartMenuWidget->SetVisibility(ESlateVisibility::Hidden);
+		}
+	}
+}
+
+void APanLingHUD::InitializePauseMenu(APlayerController* Controller)
+{
+	if (PauseMenuWidgetClass)
+	{
+		PauseMenuWidget = CreateWidget<UPauseMenuWidget>(Controller, PauseMenuWidgetClass);
+		if (PauseMenuWidget)
+		{
+			PauseMenuWidget->AddToViewport(20);
+			PauseMenuWidget->SetVisibility(ESlateVisibility::Hidden);
+		}
 	}
 }

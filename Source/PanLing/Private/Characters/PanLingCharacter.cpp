@@ -17,6 +17,10 @@
 #include "NPC/DialogueData.h"
 #include "NPC/BaseNPC.h"
 #include "HUD/DialogueWidget.h"
+#include "Game/PanLingPlayerController.h"
+#include "Components/CapsuleComponent.h"
+#include "GameFramework/GameModeBase.h"
+#include "Subsystems/PLGYQuestSubsystem.h"
 
 APanLingCharacter::APanLingCharacter()
 {
@@ -63,6 +67,11 @@ void APanLingCharacter::Jump()
 
 void APanLingCharacter::EKeyPressed()
 {
+	if (IsDead())
+	{
+		return;
+	}
+
 	AWeapon* OverlapingWeapon = Cast<AWeapon>(OverlappingItem);
 	if (OverlapingWeapon)
 	{
@@ -103,6 +112,11 @@ void APanLingCharacter::Dodge()
 
 void APanLingCharacter::Lock()
 {
+	if (IsDead())
+	{
+		return;
+	}
+
 	if (CombatComponent)
 	{
 		CombatComponent->ToggleLock();
@@ -111,6 +125,11 @@ void APanLingCharacter::Lock()
 
 void APanLingCharacter::FKeyPressed()
 {
+	if (IsDead())
+	{
+		return;
+	}
+
 	if (IsDialogueActive())
 	{
 		AdvanceDialogue();
@@ -337,6 +356,74 @@ void APanLingCharacter::PlayEquipMontage(const FName& SectionName)
 	}
 }
 
+void APanLingCharacter::Respawn()
+{
+	// 清理死亡状态：标签、动作状态、锁定与连段
+	Tags.Remove(FName("Dead"));
+	ActionState = EActionState::EAS_Unoccupied;
+
+	if (CombatComponent)
+	{
+		CombatComponent->ClearLockOn();
+		CombatComponent->DisableCombo();
+	}
+
+	// 恢复移动与碰撞（Death 时被 DisableMovement/DisableCapsule/DisableMeshCollision 关掉）
+	if (UCharacterMovementComponent* Movement = GetCharacterMovement())
+	{
+		Movement->SetMovementMode(MOVE_Walking);
+	}
+
+	if (UCapsuleComponent* Capsule = GetCapsuleComponent())
+	{
+		Capsule->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	}
+
+	if (GetMesh())
+	{
+		GetMesh()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+
+		if (UAnimInstance* AnimInstance = GetMesh()->GetAnimInstance())
+		{
+			AnimInstance->StopAllMontages(0.1f);
+		}
+	}
+
+	// 属性回满并刷新 HUD
+	if (Attributes)
+	{
+		Attributes->ResetAttributes();
+	}
+	SetHUDHealth();
+
+	if (PanLingOverlay && Attributes)
+	{
+		PanLingOverlay->SetStaminaBarPercent(Attributes->GetStaminaPercent());
+	}
+
+	// 回到 PlayerStart
+	if (AController* OwnerController = GetController())
+	{
+		if (AGameModeBase* GameMode = GetWorld() ? GetWorld()->GetAuthGameMode() : nullptr)
+		{
+			if (AActor* PlayerStart = GameMode->FindPlayerStart(OwnerController))
+			{
+				SetActorLocationAndRotation(
+					PlayerStart->GetActorLocation(),
+					PlayerStart->GetActorRotation(),
+					false,
+					nullptr,
+					ETeleportType::TeleportPhysics);
+
+				if (APlayerController* PC = Cast<APlayerController>(OwnerController))
+				{
+					PC->SetControlRotation(PlayerStart->GetActorRotation());
+				}
+			}
+		}
+	}
+}
+
 void APanLingCharacter::Die_Implementation()
 {
 	// 死亡时先关闭对话，避免对话框留在屏幕上
@@ -348,6 +435,24 @@ void APanLingCharacter::Die_Implementation()
 	Super::Die_Implementation();
 
 	ActionState = EActionState::EAS_Dead;
+
+	// 停止移动与锁定，避免尸体继续滑动或相机吸附目标
+	if (UCharacterMovementComponent* Movement = GetCharacterMovement())
+	{
+		Movement->StopMovementImmediately();
+		Movement->DisableMovement();
+	}
+
+	if (CombatComponent)
+	{
+		CombatComponent->ClearLockOn();
+	}
+
+	// 死亡流程：关闭 UI、锁定输入、显示死亡界面
+	if (APanLingPlayerController* PC = Cast<APanLingPlayerController>(GetController()))
+	{
+		PC->HandlePlayerDeath();
+	}
 }
 
 void APanLingCharacter::FinishEquipping()
@@ -461,6 +566,21 @@ void APanLingCharacter::EndDialogue()
 	}
 
 	ActionState = EActionState::EAS_Unoccupied;
+
+	// 任务系统：对话结束上报；NPC 配置了“对话结束开始任务”时先开始任务
+	if (IsValid(DialogueNPC))
+	{
+		if (UPLGYQuestSubsystem* QuestSubsystem = UPLGYQuestSubsystem::Get(this))
+		{
+			const FName QuestToStart = DialogueNPC->GetStartQuestOnDialogueEnd();
+			if (!QuestToStart.IsNone())
+			{
+				QuestSubsystem->StartQuest(QuestToStart);
+			}
+
+			QuestSubsystem->NotifyDialogueFinished(DialogueNPC->GetNPCID());
+		}
+	}
 
 	if (APlayerController* PC = Cast<APlayerController>(GetController()))
 	{

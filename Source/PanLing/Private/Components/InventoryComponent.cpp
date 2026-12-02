@@ -2,12 +2,13 @@
 
 
 #include "Components/InventoryComponent.h"
+#include "Subsystems/PLGYQuestSubsystem.h"
 
 UInventoryComponent::UInventoryComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
 
-	MaxSlots = 30;
+	MaxSlots = 60;
 }
 
 void UInventoryComponent::BeginPlay()
@@ -56,6 +57,17 @@ bool UInventoryComponent::AddItem(FName ItemID, int32 Amount)
     }
 
     OnInventoryUpdate.Broadcast(this);
+
+    // 任务系统：收集任务按实际进入背包的数量上报
+    const int32 AddedAmount = Amount - Remaining;
+    if (AddedAmount > 0)
+    {
+        if (UPLGYQuestSubsystem* QuestSubsystem = UPLGYQuestSubsystem::Get(this))
+        {
+            QuestSubsystem->NotifyItemCollected(ItemID, AddedAmount);
+        }
+    }
+
     if (Remaining == 0) return true;
     return false;
 }

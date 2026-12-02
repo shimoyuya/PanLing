@@ -1,4 +1,4 @@
-// Fill out your copyright notice in the Description page of Project Settings.
+﻿// Fill out your copyright notice in the Description page of Project Settings.
 
 #pragma once
 
@@ -80,6 +80,10 @@ private:
 	/** 行为树资产：由 AEnemyAIController 启动；未指定时敌人不会行动 */
 	UPROPERTY(EditDefaultsOnly, Category = "AI")
 	TObjectPtr<UBehaviorTree> BehaviorTreeAsset;
+
+	/** 任务系统使用的敌人 ID（与杀敌任务的 TargetID 对应），在 BP 里配置 */
+	UPROPERTY(EditDefaultsOnly, Category = "Quest")
+	FName EnemyID;
 
 	void HideHealthBar();
 	void ShowHealthBar();

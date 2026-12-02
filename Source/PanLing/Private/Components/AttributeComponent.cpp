@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 
 #include "Components/AttributeComponent.h"
@@ -28,6 +28,12 @@ void UAttributeComponent::AddHealth(float Value)
 void UAttributeComponent::UseStamina(float StaminaCosrt)
 {
 	Stamina = FMath::Clamp(Stamina - StaminaCosrt, 0.f, MaxStamina);
+}
+
+void UAttributeComponent::ResetAttributes()
+{
+	Health = MaxHealth;
+	Stamina = MaxStamina;
 }
 
 float UAttributeComponent::GetHealthPercent()

@@ -1,4 +1,4 @@
-// Fill out your copyright notice in the Description page of Project Settings.
+﻿// Fill out your copyright notice in the Description page of Project Settings.
 
 
 #include "Enemys/EnemyCharacter.h"
@@ -12,6 +12,7 @@
 #include "Items/Weapons/Weapon.h"
 #include "Kismet/GameplayStatics.h"
 #include "Perception/AISense_Damage.h"
+#include "Subsystems/PLGYQuestSubsystem.h"
 
 AEnemyCharacter::AEnemyCharacter()
 {
@@ -118,6 +119,8 @@ void AEnemyCharacter::HideLockedWidget()
 
 void AEnemyCharacter::Die_Implementation()
 {
+	const bool bAlreadyDead = IsDeadState();
+
 	Super::Die_Implementation();
 
 	EnemyState = EEnemyState::EES_Dead;
@@ -130,6 +133,15 @@ void AEnemyCharacter::Die_Implementation()
 	if (AEnemyAIController* EnemyAIController = Cast<AEnemyAIController>(GetController()))
 	{
 		EnemyAIController->StopEnemyBehavior();
+	}
+
+	// 任务系统：击杀上报（死亡逻辑可能被重复调用，只上报一次）
+	if (!bAlreadyDead && !EnemyID.IsNone())
+	{
+		if (UPLGYQuestSubsystem* QuestSubsystem = UPLGYQuestSubsystem::Get(this))
+		{
+			QuestSubsystem->NotifyEnemyKilled(EnemyID);
+		}
 	}
 }
 

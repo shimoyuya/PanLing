@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 #pragma once
 
@@ -44,6 +44,9 @@ public:
 	void ReceiveDamage(float Damage);
 	void AddHealth(float Value);
 	void UseStamina(float StaminaCosrt);
+
+	/** 重生时把生命/体力恢复到满值 */
+	void ResetAttributes();
 	float GetHealthPercent();
 	float GetStaminaPercent();
 	bool IsAlive();

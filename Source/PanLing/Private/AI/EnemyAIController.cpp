@@ -5,12 +5,17 @@
 #include "AI/EnemyBlackboardKeys.h"
 #include "BehaviorTree/BehaviorTree.h"
 #include "BehaviorTree/BlackboardComponent.h"
+#include "AITypes.h"
 #include "BrainComponent.h"
+#include "Engine/World.h"
 #include "Enemys/EnemyCharacter.h"
+#include "Perception/AISense_Damage.h"
+#include "TimerManager.h"
 #include "Perception/AIPerceptionComponent.h"
 #include "Perception/AIPerceptionTypes.h"
 #include "Perception/AISenseConfig_Damage.h"
 #include "Perception/AISenseConfig_Sight.h"
+#include "Perception/AISense_Sight.h"
 
 AEnemyAIController::AEnemyAIController()
 {
@@ -68,11 +73,23 @@ void AEnemyAIController::HandleTargetPerceptionUpdated(AActor* Actor, FAIStimulu
 		return;
 	}
 
-	// 只处理“感知成功”的事件；失去视觉不在这里清目标，
-	// 由 Update Combat 服务按 LoseSightRadius 脱战（每 0.25s 检查一次）
 	if (!Stimulus.WasSuccessfullySensed())
 	{
+		// 视觉丢失统一由 CheckTargetSight 周期检查处理：
+		// 感知系统的 “丢失” 事件触发时机不稳定（视野边缘、矮墙、超距时可能不广播），
+		// 不能作为唯一依据。
 		return;
+	}
+
+	// 重新看见：清空“最后目击位置”，重新锁定目标
+	ClearFinalTargetLocation();
+	LastSeenLocation = Actor->GetActorLocation();
+	bHasLastSeenLocation = true;
+
+	// 痛觉刺激：记录受击时间，让敌人有一小段“还手时间”，不要因为看不见就立刻丢失目标
+	if (GetWorld() && Stimulus.Type == UAISense::GetSenseID(UAISense_Damage::StaticClass()))
+	{
+		LastDamageTime = GetWorld()->GetTimeSeconds();
 	}
 
 	if (AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn()))
@@ -87,15 +104,161 @@ void AEnemyAIController::HandleTargetPerceptionUpdated(AActor* Actor, FAIStimulu
 	}
 }
 
+void AEnemyAIController::RecordFinalTargetLocation(const FVector& Location)
+{
+	UBlackboardComponent* BlackboardComp = GetBlackboardComponent();
+	if (!BlackboardComp)
+	{
+		return;
+	}
+
+	if (BlackboardComp->GetKeyID(EnemyBlackboardKeys::FinalTargetLocation) == FBlackboard::InvalidKey)
+	{
+		if (!bWarnedMissingFinalTargetKey)
+		{
+			bWarnedMissingFinalTargetKey = true;
+			UE_LOG(LogTemp, Warning,
+				TEXT("AEnemyAIController: 黑板缺少 %s（Vector）键，无法记录最后目击位置。"),
+				*EnemyBlackboardKeys::FinalTargetLocation.ToString());
+		}
+		return;
+	}
+
+	BlackboardComp->SetValueAsVector(EnemyBlackboardKeys::FinalTargetLocation, Location);
+
+	// 读回一次，便于确认黑板键类型/名字是否正确
+	const FVector StoredLocation = BlackboardComp->GetValueAsVector(EnemyBlackboardKeys::FinalTargetLocation);
+	UE_LOG(LogTemp, Log, TEXT("%s: 记录 FinalTargetLocation=%s（读回=%s）"),
+		*GetName(), *Location.ToCompactString(), *StoredLocation.ToCompactString());
+}
+
+void AEnemyAIController::ClearFinalTargetLocation()
+{
+	UBlackboardComponent* BlackboardComp = GetBlackboardComponent();
+	if (BlackboardComp
+		&& BlackboardComp->GetKeyID(EnemyBlackboardKeys::FinalTargetLocation) != FBlackboard::InvalidKey)
+	{
+		// Vector 键的 “Is Set” 判定依据是 FAISystem::IsValidLocation，
+		// 因此清空要写入 InvalidLocation（FLT_MAX），而不是零向量。
+		BlackboardComp->SetValueAsVector(EnemyBlackboardKeys::FinalTargetLocation, FAISystem::InvalidLocation);
+	}
+}
+
+void AEnemyAIController::CheckFinalTargetLocationArrival()
+{
+	AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn());
+	UBlackboardComponent* BlackboardComp = GetBlackboardComponent();
+	if (!Enemy || !BlackboardComp)
+	{
+		return;
+	}
+
+	if (BlackboardComp->GetKeyID(EnemyBlackboardKeys::FinalTargetLocation) == FBlackboard::InvalidKey)
+	{
+		return;
+	}
+
+	const FVector FinalLocation = BlackboardComp->GetValueAsVector(EnemyBlackboardKeys::FinalTargetLocation);
+	if (!FAISystem::IsValidLocation(FinalLocation))
+	{
+		return;
+	}
+
+	const double Distance = FVector::Dist(Enemy->GetActorLocation(), FinalLocation);
+	if (Distance <= FinalTargetLocationArriveRadius)
+	{
+		ClearFinalTargetLocation();
+		UE_LOG(LogTemp, Log, TEXT("%s: 已到达最后目击位置，清空 FinalTargetLocation"), *Enemy->GetName());
+	}
+}
+
+void AEnemyAIController::ClearCombatTarget()
+{
+	if (AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn()))
+	{
+		Enemy->SetCombatTarget(nullptr);
+	}
+
+	if (UBlackboardComponent* BlackboardComp = GetBlackboardComponent())
+	{
+		BlackboardComp->ClearValue(EnemyBlackboardKeys::TargetActor);
+	}
+}
+
+void AEnemyAIController::CheckTargetSight()
+{
+	AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn());
+	if (!Enemy)
+	{
+		return;
+	}
+
+	// 到达最后目击位置后清空，让行为树搜索分支自然结束并回到巡逻
+	CheckFinalTargetLocationArrival();
+
+	AActor* Target = Enemy->GetCombatTarget();
+	if (!IsValid(Target))
+	{
+		// 目标可能已被 Update Combat 服务（超出 LoseSightRadius）或死亡逻辑清空：
+		// 这里补写一次最后目击位置，保证行为树搜索分支仍有位置可用
+		if (bHadTarget && bHasLastSeenLocation)
+		{
+			bHadTarget = false;
+			RecordFinalTargetLocation(LastSeenLocation);
+		}
+		return;
+	}
+
+	bHadTarget = true;
+
+	bool bStillSeen = false;
+	if (UAIPerceptionComponent* PerceptionComp = GetPerceptionComponent())
+	{
+		TArray<AActor*> CurrentlySeen;
+		PerceptionComp->GetCurrentlyPerceivedActors(UAISense_Sight::StaticClass(), CurrentlySeen);
+		bStillSeen = CurrentlySeen.Contains(Target);
+	}
+
+	if (bStillSeen)
+	{
+		LastSeenLocation = Target->GetActorLocation();
+		bHasLastSeenLocation = true;
+		return;
+	}
+
+	// 刚被攻击：保留目标让敌人转身还手；超过保留时间后再转搜索
+	const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+	if (Now - LastDamageTime <= DamageTargetHoldTime)
+	{
+		return;
+	}
+
+	// 视觉丢失（墙后 / 超出 LoseSightRadius / 离开视野）：
+	// 记录最后目击位置并清空目标，由行为树的搜索分支移动过去
+	RecordFinalTargetLocation(bHasLastSeenLocation ? LastSeenLocation : Target->GetActorLocation());
+	ClearCombatTarget();
+	bHadTarget = false;
+}
+
 void AEnemyAIController::OnPossess(APawn* InPawn)
 {
 	Super::OnPossess(InPawn);
 
 	StartBehaviorFromPawn(InPawn);
+
+	// 周期检查目标是否仍在视觉中，不依赖感知“丢失”事件的触发时机
+	GetWorldTimerManager().SetTimer(
+		SightCheckTimer,
+		this,
+		&AEnemyAIController::CheckTargetSight,
+		SightCheckInterval,
+		true);
 }
 
 void AEnemyAIController::OnUnPossess()
 {
+	GetWorldTimerManager().ClearTimer(SightCheckTimer);
+
 	StopEnemyBehavior();
 
 	Super::OnUnPossess();
@@ -163,6 +326,8 @@ bool AEnemyAIController::StartEnemyBehavior(UBehaviorTree* BehaviorTreeToRun)
 
 void AEnemyAIController::StopEnemyBehavior()
 {
+	GetWorldTimerManager().ClearTimer(SightCheckTimer);
+
 	if (!bUsingBehaviorTree)
 	{
 		return;

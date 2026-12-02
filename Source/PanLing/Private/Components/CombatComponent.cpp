@@ -234,6 +234,23 @@ void UCombatComponent::ToggleLock()
 	OwnerCharacter->bUseControllerRotationYaw = CurrentLockTarget != nullptr;
 }
 
+void UCombatComponent::ClearLockOn()
+{
+	if (!OwnerCharacter)
+	{
+		return;
+	}
+
+	HideLockTargetWidget();
+	CurrentLockTarget = nullptr;
+
+	if (UCharacterMovementComponent* Movement = OwnerCharacter->GetCharacterMovement())
+	{
+		Movement->bOrientRotationToMovement = true;
+	}
+	OwnerCharacter->bUseControllerRotationYaw = false;
+}
+
 TArray<AActor*> UCombatComponent::FindBestLockTargets()
 {
 	TArray<AActor*> SortedTargets;

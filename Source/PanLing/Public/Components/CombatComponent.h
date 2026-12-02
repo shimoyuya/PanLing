@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 #pragma once
 
@@ -28,6 +28,9 @@ public:
 	void Attack();
 	void Dodge();
 	void ToggleLock();
+
+	/** 清空锁定并恢复自由移动（角色死亡/离开战斗时调用） */
+	void ClearLockOn();
 
 	/** 动画通知入口（由角色转发） */
 	void AttackEnd();
